@@ -305,12 +305,26 @@ class TestLJArch(TestCaseBase):
     )
 
 
+RX_VM_STATE = r'({})'.format('|'.join([
+    r'INTERP',
+    r'LFUNC',
+    r'FFUNC',
+    r'CFUNC',
+    r'GC',
+    r'EXIT',
+    r'RECORD',
+    r'OPT',
+    r'ASM',
+    r'TRACE\(#\d+\)',
+]))
+
+
 class TestLJState(TestCaseBase):
     extension_cmds = 'lj-state'
     location = 'lj_cf_print'
     lua_script = 'print(1)'
     pattern = (
-        r'VM state: [A-Z]+\n'
+        r'VM state: ' + RX_VM_STATE + '\n'
         r'GC state: [A-Z]+\n'
         r'JIT state: [A-Z]+\n'
     )
@@ -871,6 +885,41 @@ class TestLJIRCallXSCType(TestCaseBase):
     pattern = (
         r'int CALLXS .* [' + RX_ADDR + r'\]\(.*\) ctype: \[\d+\] <int \(\)>'
     )
+
+
+# Base class to check FPMATHOP mapping in FPMATH IR.
+class TestLJIRFPMathOpBase(TestCaseBase):
+    location = 'lj_cf_print'
+    extension_cmds = 'lj-trace &((GG_State *)L)->J->cur'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lua_script = (
+            'jit.opt.start("hotloop=1")\n'
+            'local function trace(a)\n'
+            '  local x = {}\n'
+            '  return x\n'
+            'end\n'
+            'trace(1.1)\n'
+            'trace(1.1)\n'
+            'print()\n'
+        ).format(cls.lua_expr)
+        cls.pattern = r'num FPMATH .* ref: ' + RX_IRN + r' lit: ' + cls.op
+        super(TestLJIRFPMathOpBase, cls).setUpClass()
+
+
+# Generate the bunch of tests to check various FPMATH ops.
+for op, lua_expr in [
+    ('floor', 'math.floor(a)'),
+    ('ceil', 'math.ceil(a)'),
+    ('sqrt', 'math.sqrt(a)'),
+    ('log', 'math.log(a)'),
+    ('log2', 'math.log(a, 3)'),
+]:
+    test_class_name = 'TestLJIRFPMathOp_' + op
+    globals()[test_class_name] = \
+        type(test_class_name, (TestLJIRFPMathOpBase,),
+             dict(lua_expr=lua_expr, op=op))
 
 
 class TestLJJSlotsBase(TestCaseBase):
