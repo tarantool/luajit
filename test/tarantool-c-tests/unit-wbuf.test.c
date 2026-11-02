@@ -441,6 +441,94 @@ static int test_terminate(void *state)
  * this case, so the write functions must not touch the released
  * buffer.
  */
+static int test_addbyte_failed_flush(void *state)
+{
+	size_t i;
+
+	WBUF_TEST_SETUP(WMODE_FAIL);
+	UNUSED(state);
+
+	/* Fill the buffer without flushes. */
+	for (i = 0; i < sizeof(mem); ++i)
+		lj_wbuf_addbyte(&buf, (uint8_t)i);
+	assert_sizet_equal(ctx.flushes, 0);
+	assert_sizet_equal(wbuf_len(&buf), sizeof(mem));
+
+	/*
+	 * The buffer is full, so the byte below triggers a failed
+	 * flush.
+	 */
+	lj_wbuf_addbyte(&buf, 0xaa);
+	assert_wbuf_stopped_enospc(&buf);
+	assert_sizet_equal(ctx.flushes, 1);
+
+	return TEST_EXIT_SUCCESS;
+}
+
+static int test_addu64_failed_flush(void *state)
+{
+	WBUF_TEST_SETUP(WMODE_FAIL);
+
+	UNUSED(state);
+
+	/* The maximal value takes exactly BUFFER_SIZE bytes. */
+	lj_wbuf_addu64(&buf, UINT64_MAX);
+	assert_sizet_equal(wbuf_len(&buf), sizeof(mem));
+
+	/*
+	 * There is no space left, so the next write triggers
+	 * a failed flush.
+	 */
+	lj_wbuf_addu64(&buf, 0);
+	assert_wbuf_stopped_enospc(&buf);
+	assert_sizet_equal(ctx.flushes, 1);
+
+	return TEST_EXIT_SUCCESS;
+}
+
+static int test_addn_failed_flush(void *state)
+{
+	uint8_t payload[BUFFER_SIZE];
+
+	WBUF_TEST_SETUP(WMODE_FAIL);
+	UNUSED(state);
+	memset(payload, 'a', sizeof(payload));
+
+	/* Fill the buffer without flushes. */
+	lj_wbuf_addn(&buf, payload, sizeof(payload));
+	assert_sizet_equal(ctx.flushes, 0);
+
+	/*
+	 * There is no space left, so the next write triggers
+	 * a failed flush.
+	 */
+	lj_wbuf_addn(&buf, "b", 1);
+	assert_wbuf_stopped_enospc(&buf);
+	assert_sizet_equal(ctx.flushes, 1);
+
+	return TEST_EXIT_SUCCESS;
+}
+
+static int test_addn_failed_flush_in_loop(void *state)
+{
+	uint8_t payload[PAYLOAD_SIZE];
+
+	WBUF_TEST_SETUP(WMODE_FAIL);
+	UNUSED(state);
+	memset(payload, 'a', sizeof(payload));
+
+	/*
+	 * The payload does not fit into the buffer, so it is
+	 * pumped through it. The flush fails in the middle of the
+	 * pump loop.
+	 */
+	lj_wbuf_addn(&buf, payload, sizeof(payload));
+	assert_wbuf_stopped_enospc(&buf);
+	assert_sizet_equal(ctx.flushes, 1);
+
+	return TEST_EXIT_SUCCESS;
+}
+
 int main(void)
 {
 	const struct test_unit tgroup[] = {
@@ -458,6 +546,10 @@ int main(void)
 		test_unit_def(test_flush_stopped_stream),
 		test_unit_def(test_write_to_stopped_stream),
 		test_unit_def(test_terminate),
+		test_unit_def(test_addbyte_failed_flush),
+		test_unit_def(test_addu64_failed_flush),
+		test_unit_def(test_addn_failed_flush),
+		test_unit_def(test_addn_failed_flush_in_loop),
 	};
 	const int test_result = test_run_group(tgroup, NULL);
 
