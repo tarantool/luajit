@@ -22,6 +22,8 @@ local test = tap.test('lj-noticket-fix-cli-posix-sigint-handling'):skipcond({
                                       jit.os ~= 'Linux' and
                                       jit.os ~= 'OSX' and
                                       jit.os ~= 'POSIX',
+  ['Disabled on macOS x86_64 under ASAN due to #13914'] = jit.os == 'OSX' and
+    jit.arch == 'x64' and os.getenv('LUAJIT_TEST_USE_ASAN'),
 })
 
 local ffi = require('ffi')
