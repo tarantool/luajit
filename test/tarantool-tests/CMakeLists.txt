@@ -114,6 +114,13 @@ if(BUILDMODE STREQUAL "dynamic")
   list(APPEND LUA_TEST_ENV_MORE LUAJIT_BUILDMODE=dynamic)
 endif()
 
+# Needed to skip the flaky
+# lj-noticket-fix-cli-posix-sigint-handling.test.lua.
+# See https://github.com/tarantool/tarantool/issues/13914.
+if(LUAJIT_USE_ASAN)
+  list(APPEND LUA_TEST_ENV_MORE LUAJIT_TEST_USE_ASAN=1)
+endif()
+
 set(TEST_SUITE_NAME "tarantool-tests")
 
 # XXX: The call produces both test and target
