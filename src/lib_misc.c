@@ -120,7 +120,7 @@ static size_t buffer_writer_default(const void **buf_addr, size_t len,
       if (errno != EINTR) {
   /* Will be freed as whole chunk later. */
   *buf_addr = NULL;
-  return write_total;
+  return 0;
       }
 
       errno = 0;

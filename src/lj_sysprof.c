@@ -319,7 +319,7 @@ static void sysprof_record_sample(struct sysprof *sp, siginfo_t *info)
     return;
 
   stream_event(sp, vmstate);
-  if (LJ_UNLIKELY(lj_wbuf_test_flag(&sp->out, STREAM_ERRIO|STREAM_STOP))) {
+  if (LJ_UNLIKELY(lj_wbuf_test_flag(&sp->out, STREAM_STOP))) {
     sp->saved_errno = lj_wbuf_errno(&sp->out);
     lj_wbuf_terminate(&sp->out);
     sp->state = SPS_HALT;
@@ -476,7 +476,7 @@ int lj_sysprof_start(lua_State *L, const struct luam_Sysprof_Options *opt)
 
   if (stream_is_needed(sp)) {
     stream_prologue(sp);
-    if (LJ_UNLIKELY(lj_wbuf_test_flag(&sp->out, STREAM_ERRIO|STREAM_STOP))) {
+    if (LJ_UNLIKELY(lj_wbuf_test_flag(&sp->out, STREAM_STOP))) {
       /* on_stop call may change errno value. */
       const int saved_errno = lj_wbuf_errno(&sp->out);
       /* Ignore possible errors. mp->out.buf may be NULL here. */
@@ -526,7 +526,7 @@ int lj_sysprof_stop(lua_State *L)
     lj_wbuf_flush(out);
 
     cb_status = sp->on_stop(sp->opt.ctx, out->buf);
-    if (LJ_UNLIKELY(lj_wbuf_test_flag(out, STREAM_ERRIO | STREAM_STOP)) ||
+    if (LJ_UNLIKELY(lj_wbuf_test_flag(out, STREAM_STOP)) ||
         cb_status != 0) {
       errno = lj_wbuf_errno(out);
       lj_wbuf_terminate(out);

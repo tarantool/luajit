@@ -66,8 +66,8 @@ LUAMISC_API void luaM_metrics(lua_State *L, struct luam_Metrics *metrics);
 /*
 ** Writer function for profile events. Must be async-safe, see also
 ** `man 7 signal-safety`.
-** Should return amount of written bytes on success or zero in case of error.
-** Setting *data to NULL means end of profiling.
+** Returns len on success. On error returns zero, sets errno and sets
+** *data to NULL, which stops the profiler.
 ** For details see <lj_wbuf.h>.
 */
 typedef size_t (*luam_Sysprof_writer)(const void **data, size_t len, void *ctx);

@@ -10,7 +10,7 @@ local test = tap.test("misclib-sysprof-lapi"):skipcond({
   ["Disabled due to #10803"] = os.getenv("LUAJIT_TEST_USE_VALGRIND"),
 })
 
-test:plan(47)
+test:plan(53)
 
 jit.off()
 -- XXX: Run JIT tuning functions in a safe frame to avoid errors
@@ -28,6 +28,9 @@ local TMP_BINFILE = profilename("sysprofdata.tmp.bin")
 local BAD_PATH = profilename("sysprofdata/tmp.bin")
 local BAD_MODE = "A"
 local BAD_INTERVAL = -1
+-- The test is skipped on non-Linux platforms, so the Linux value
+-- is fine.
+local ENOSPC = 28
 
 local function payload()
   local function fib(n)
@@ -165,6 +168,22 @@ test:is(res, true, "res with good interval 1")
 test:is(err, nil, "no error with good interval 1")
 test:is(errno, nil, "no errno with good interval 1")
 misc.sysprof.stop()
+
+-- Write error: the default writer reports an error on flush.
+res, err, errno = misc.sysprof.start({
+    mode = "C",
+    interval = 1,
+    path = "/dev/full",
+})
+test:is(res, true, "res with write error on stop")
+test:is(err, nil, "no error on start with write error on stop")
+test:is(errno, nil, "no errno on start with write error on stop")
+
+res, err, errno = misc.sysprof.stop()
+test:is(res, nil, "result status with write error on stop")
+test:ok(err:match("No space left on device"),
+        "error with write error on stop")
+test:ok(errno == ENOSPC, "errno with write error on stop")
 
 -- Intermediate sysprof.report().
 assert(misc.sysprof.start({

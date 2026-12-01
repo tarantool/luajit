@@ -124,16 +124,17 @@ void LJ_FASTCALL lj_wbuf_addstring(struct lj_wbuf *buf, const char *s)
 
 void LJ_FASTCALL lj_wbuf_flush(struct lj_wbuf *buf)
 {
-  const size_t len = wbuf_len(buf);
+  size_t len;
   size_t written;
 
   if (LJ_UNLIKELY(lj_wbuf_test_flag(buf, STREAM_STOP)))
     return;
 
+  len = wbuf_len(buf);
   written = buf->writer((const void **)&buf->buf, len, buf->ctx);
 
   if (LJ_UNLIKELY(written < len)) {
-    wbuf_set_flag(buf, STREAM_ERRIO);
+    wbuf_set_flag(buf, STREAM_STOP);
     wbuf_save_errno(buf);
   }
   if (LJ_UNLIKELY(buf->buf == NULL)) {

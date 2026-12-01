@@ -98,8 +98,8 @@ struct lj_memprof_options {
   size_t len;
   /*
   ** Writer function for profile events.
-  ** Should return amount of written bytes on success or zero in case of error.
-  ** Setting *data to NULL means end of profiling.
+  ** Returns len on success. On error returns zero, sets errno and sets
+  ** *data to NULL, which stops the profiler.
   ** For details see <lj_wbuf.h>.
   */
   lj_wbuf_writer writer;
@@ -125,8 +125,8 @@ int lj_memprof_start(struct lua_State *L, const struct lj_memprof_options *opt);
 
 /*
 ** Stops profiling. Returns PROFILE_SUCCESS on success and one of
-** PROFILE_ERR* codes otherwise. If writer() function returns zero
-** on call at buffer flush, profiled stream stops, or on_stop() callback
+** PROFILE_ERR* codes otherwise. If writer() reports an error on
+** a buffer flush, the profiled stream stops, or on_stop() callback
 ** returns non-zero value, returns PROFILE_ERRIO.
 */
 int lj_memprof_stop(struct lua_State *L);

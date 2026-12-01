@@ -282,7 +282,7 @@ int lj_memprof_start(struct lua_State *L, const struct lj_memprof_options *opt)
   /* Write prologue. */
   lj_wbuf_addn(&mp->out, ljm_header, ljm_header_len);
 
-  if (LJ_UNLIKELY(lj_wbuf_test_flag(&mp->out, STREAM_ERRIO|STREAM_STOP))) {
+  if (LJ_UNLIKELY(lj_wbuf_test_flag(&mp->out, STREAM_STOP))) {
     /* on_stop call may change errno value. */
     int saved_errno = lj_wbuf_errno(&mp->out);
     /* Ignore possible errors. mp->out.buf may be NULL here. */
@@ -348,7 +348,7 @@ int lj_memprof_stop(struct lua_State *L)
   lj_wbuf_flush(out);
 
   cb_status = mp_opt->on_stop(mp_opt->ctx, out->buf);
-  if (LJ_UNLIKELY(lj_wbuf_test_flag(out, STREAM_ERRIO|STREAM_STOP) ||
+  if (LJ_UNLIKELY(lj_wbuf_test_flag(out, STREAM_STOP) ||
 		  cb_status != 0)) {
     errno = lj_wbuf_errno(out);
     goto errio;

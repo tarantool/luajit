@@ -32,10 +32,15 @@ enum writer_mode {
 	/* Report all the data as written. */
 	WMODE_OK,
 	/*
-	 * Report a half of the data as written and keep the
-	 * buffer.
+	 * Write a half of the data and then report an error:
+	 * return zero, set errno and stop the stream.
 	 */
 	WMODE_PARTIAL,
+	/*
+	 * Return a short count without releasing the buffer,
+	 * as a misbehaving writer would.
+	 */
+	WMODE_SHORT,
 	/* Imitate an unrecoverable write error, e.g. ENOSPC. */
 	WMODE_FAIL,
 };
@@ -46,14 +51,14 @@ struct writer_ctx {
 	enum writer_mode mode;
 	/* Number of performed flushes. */
 	size_t flushes;
-	/* Number of bytes reported as written. */
+	/* Number of bytes written to out. */
 	size_t written;
 	/*
-	 * Everything reported as written, in order of writing.
+	 * Everything written to out, in order of writing.
 	 *
-	 * Must hold the bytes reported over a whole test. The
+	 * Must hold the bytes written over a whole test. The
 	 * largest amount is produced by
-	 * test_addn_pumped_through_buffer(), which reports
+	 * test_addn_pumped_through_buffer(), which writes
 	 * 2 * BUFFER_SIZE bytes. 2 * PAYLOAD_SIZE is a
 	 * conservative upper bound that leaves some headroom.
 	 */
@@ -63,15 +68,30 @@ struct writer_ctx {
 static size_t test_writer(const void **buf_addr, size_t len, void *opt)
 {
 	struct writer_ctx *ctx = opt;
+	const uint8_t *src = *buf_addr;
 	size_t n = len;
+	size_t result;
+	int release = 0;
 
 	ctx->flushes++;
 	switch (ctx->mode) {
 	case WMODE_FAIL:
 		errno = ENOSPC;
-		*buf_addr = NULL;
-		return 0;
+		n = 0;
+		release = 1;
+		break;
 	case WMODE_PARTIAL:
+		/*
+		 * Write a half of the data, then report an error as
+		 * the writer contract requires: return zero, set
+		 * errno and stop the stream by setting *buf_addr to
+		 * NULL.
+		 */
+		errno = EIO;
+		n = len / 2;
+		release = 1;
+		break;
+	case WMODE_SHORT:
 		errno = EIO;
 		n = len / 2;
 		break;
@@ -83,10 +103,16 @@ static size_t test_writer(const void **buf_addr, size_t len, void *opt)
 		return 0;
 	}
 	assert(ctx->written + n <= sizeof(ctx->out));
-	memcpy(ctx->out + ctx->written, *buf_addr, n);
+	memcpy(ctx->out + ctx->written, src, n);
 	/* The function is called only by lj_wbuf_flush(). */
 	ctx->written += n;
-	return n;
+	if (release) {
+		*buf_addr = NULL;
+		result = 0;
+	} else {
+		result = n;
+	}
+	return result;
 }
 
 static void writer_ctx_init(struct writer_ctx *ctx, enum writer_mode mode)
@@ -106,7 +132,6 @@ static size_t wbuf_len(const struct lj_wbuf *buf)
 
 #define assert_wbuf_stopped_enospc(wbuf) do {				\
 	assert_true(lj_wbuf_test_flag((wbuf), STREAM_STOP));		\
-	assert_true(lj_wbuf_test_flag((wbuf), STREAM_ERRIO));		\
 	assert_int_equal(lj_wbuf_errno((wbuf)), ENOSPC);		\
 	assert_ptr_equal((wbuf)->buf, NULL);				\
 	assert_ptr_equal((wbuf)->pos, NULL);				\
@@ -219,7 +244,7 @@ static int test_addn_pumped_through_buffer(void *state)
 	assert_sizet_equal(wbuf_len(&buf), remains);
 	assert_true(memcmp(mem, payload + 2 * BUFFER_SIZE, remains) == 0);
 	/* The implicit flushes completed without an error. */
-	assert_false(lj_wbuf_test_flag(&buf, STREAM_ERRIO | STREAM_STOP));
+	assert_false(lj_wbuf_test_flag(&buf, STREAM_STOP));
 
 	return TEST_EXIT_SUCCESS;
 }
@@ -232,28 +257,22 @@ static int test_addn_pumped_through_buffer_partial(void *state)
 	UNUSED(state);
 	memset(payload, 'a', sizeof(payload));
 
-	const int writes = PAYLOAD_SIZE / BUFFER_SIZE;
-	const int remains = PAYLOAD_SIZE - writes * BUFFER_SIZE;
 	/*
-	 * The writer reports only a half of each flushed buffer
-	 * as written, so the pumping loop loses the unwritten
-	 * halves, but it does not stop on STREAM_ERRIO and keeps
-	 * pumping the rest of the payload.
+	 * The writer writes a half of the flushed buffer and then
+	 * reports an error, stopping the stream. The pumping loop
+	 * stops on STREAM_STOP and does not buffer the rest of the
+	 * payload.
 	 */
 	lj_wbuf_addn(&buf, payload, sizeof(payload));
-	assert_sizet_equal(ctx.flushes, writes);
-	assert_sizet_equal(ctx.written, writes * (BUFFER_SIZE / 2));
+	assert_sizet_equal(ctx.flushes, 1);
+	assert_sizet_equal(ctx.written, BUFFER_SIZE / 2);
 	/* Not all the data has been written. */
 	assert_true(ctx.written < sizeof(payload));
-	assert_true(lj_wbuf_test_flag(&buf, STREAM_ERRIO));
-	assert_false(lj_wbuf_test_flag(&buf, STREAM_STOP));
+	assert_true(lj_wbuf_test_flag(&buf, STREAM_STOP));
 	assert_int_equal(lj_wbuf_errno(&buf), EIO);
-	/*
-	 * The tail that did not fit into a full buffer is
-	 * buffered.
-	 */
-	assert_sizet_equal(wbuf_len(&buf), remains);
-	assert_true(memcmp(mem, payload + writes * BUFFER_SIZE, remains) == 0);
+	/* The stream is stopped, so the writer released the buffer. */
+	assert_ptr_equal(buf.buf, NULL);
+	assert_ptr_equal(buf.pos, NULL);
 
 	return TEST_EXIT_SUCCESS;
 }
@@ -346,7 +365,7 @@ static int test_flush_and_write(void *state)
 	assert_true(memcmp(ctx.out, "xyz", 3) == 0);
 	/* The buffer is empty after a successful flush. */
 	assert_sizet_equal(wbuf_len(&buf), 0);
-	assert_false(lj_wbuf_test_flag(&buf, STREAM_ERRIO | STREAM_STOP));
+	assert_false(lj_wbuf_test_flag(&buf, STREAM_STOP));
 	/* The buffer is usable after the flush. */
 	lj_wbuf_addbyte(&buf, 0x7f);
 	assert_sizet_equal(wbuf_len(&buf), 1);
@@ -363,16 +382,43 @@ static int test_flush_partial_write(void *state)
 
 	lj_wbuf_addn(&buf, "xyz", 3);
 	lj_wbuf_flush(&buf);
-	/* A partial write is reported as an error. */
-	assert_true(lj_wbuf_test_flag(&buf, STREAM_ERRIO));
-	assert_int_equal(lj_wbuf_errno(&buf), EIO);
 	/*
-	 * The writer keeps the buffer, so the stream is not
-	 * stopped.
+	 * A partial write is reported as an error: the writer writes
+	 * a half, returns zero, sets errno and releases the buffer,
+	 * so the stream is stopped.
 	 */
-	assert_false(lj_wbuf_test_flag(&buf, STREAM_STOP));
+	assert_true(lj_wbuf_test_flag(&buf, STREAM_STOP));
+	assert_int_equal(lj_wbuf_errno(&buf), EIO);
+	assert_ptr_equal(buf.buf, NULL);
+	assert_ptr_equal(buf.pos, NULL);
+	assert_sizet_equal(ctx.written, 1);
+
+	return TEST_EXIT_SUCCESS;
+}
+
+static int test_flush_short_write_without_release(void *state)
+{
+	WBUF_TEST_SETUP(WMODE_SHORT);
+
+	UNUSED(state);
+
+	lj_wbuf_addn(&buf, "xyz", 3);
+	lj_wbuf_flush(&buf);
+	/*
+	 * A short write is treated as an error even though the writer
+	 * did not release the buffer. The stream is stopped and the
+	 * buffer position is reset.
+	 */
+	assert_true(lj_wbuf_test_flag(&buf, STREAM_STOP));
+	assert_int_equal(lj_wbuf_errno(&buf), EIO);
 	assert_ptr_equal(buf.buf, mem);
-	/* The buffer is reset after the flush. */
+	assert_ptr_equal(buf.pos, mem);
+	assert_sizet_equal(ctx.written, 1);
+	assert_sizet_equal(wbuf_len(&buf), 0);
+
+	/* No data is accepted after the stream is stopped. */
+	lj_wbuf_addn(&buf, "abc", 3);
+	assert_sizet_equal(ctx.flushes, 1);
 	assert_sizet_equal(wbuf_len(&buf), 0);
 
 	return TEST_EXIT_SUCCESS;
@@ -425,7 +471,7 @@ static int test_terminate(void *state)
 	UNUSED(state);
 
 	buf.saved_errno = EIO;
-	buf.flags = STREAM_ERRIO | STREAM_STOP;
+	buf.flags = STREAM_STOP;
 	lj_wbuf_terminate(&buf);
 	assert_true(buf.writer == NULL);
 	assert_ptr_equal(buf.ctx, NULL);
@@ -546,6 +592,7 @@ int main(void)
 		test_unit_def(test_flush_on_overflow_addn),
 		test_unit_def(test_flush_and_write),
 		test_unit_def(test_flush_partial_write),
+		test_unit_def(test_flush_short_write_without_release),
 		test_unit_def(test_flush_stopped_stream),
 		test_unit_def(test_write_to_stopped_stream),
 		test_unit_def(test_terminate),
