@@ -133,7 +133,7 @@ void LJ_FASTCALL lj_wbuf_flush(struct lj_wbuf *buf)
   written = buf->writer((const void **)&buf->buf, len, buf->ctx);
 
   if (LJ_UNLIKELY(written < len)) {
-    wbuf_set_flag(buf, STREAM_ERRIO);
+    wbuf_set_flag(buf, STREAM_STOP);
     wbuf_save_errno(buf);
   }
   if (LJ_UNLIKELY(buf->buf == NULL)) {

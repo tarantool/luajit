@@ -28,14 +28,13 @@
 */
 
 /* Stream errors. */
-#define STREAM_ERRIO 0x1
 #define STREAM_STOP   0x2
 
 /*
 ** Buffer writer which is called on the buffer flush.
-** Should return amount of written bytes on success or zero in case of error.
+** Returns len on success. On error returns zero, sets errno and sets
+** *data to NULL, which stops the stream.
 ** *data should contain a buffer of at least the initial size.
-** If *data == NULL stream stops.
 */
 typedef size_t (*lj_wbuf_writer)(const void **data, size_t len, void *opt);
 
