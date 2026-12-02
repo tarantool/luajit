@@ -1,6 +1,7 @@
 # This file provides tests for LuaJIT debug extensions for lldb
 # and gdb.
 
+import functools
 import os
 import re
 import subprocess
@@ -10,6 +11,11 @@ import unittest
 
 from threading import Timer
 
+# Assume not cross-platform debugging.
+machine = os.uname().machine
+if machine not in ['x86_64', 'arm64', 'aarch64']:
+    raise Exception('{}: Unknown architecture in testing'.format(machine))
+
 LEGACY = re.match(r'^2\.', sys.version)
 
 LUAJIT_BINARY = os.environ['LUAJIT_TEST_BINARY']
@@ -18,6 +24,13 @@ DEBUGGER = os.environ['DEBUGGER_COMMAND']
 LLDB = 'lldb' in DEBUGGER
 EXTENSION = EXTENSION_PATH + '/luajit_dbg.py'
 TIMEOUT = 10
+
+# List of regex that specifies lines to be wiped out from the
+# debugger output before checking against test's pattern.
+# In case some specific line need to be removed, just append this
+# list with the corresponding regex (use the strictest regex
+# possible to avoid accidental removing of useful data).
+RX_LINES_TO_REMOVE = []
 
 if LLDB:
     INFERIOR_ARGS = '--'
@@ -35,6 +48,23 @@ if LLDB:
         '--source-quietly',
         '--source'
     ]
+
+    # While executing an extension commands, LLDB might produce
+    # errors that cannot be caught in the extension. The internal
+    # parser does some processing in background and might emit
+    # an error message into stderr asynchronously.
+    # Also, the internal parser has a kind of fallback mechanism
+    # that might resolve the problem to proceed working correctly,
+    # but there is no way to "cancel" the mentioned error message,
+    # which might affect tests in this case.
+    if machine in ['arm64', 'aarch64']:
+        # This error occurs on ARM while parsing `union FPRCBArg`
+        # (it looks like either offset of `f` field or size of
+        # `union FPRCBArg` is identified incorrectly).
+        RX_LINES_TO_REMOVE.append(
+            r".*DW_TAG_member 'f' refers to type \w+ which extends beyond.*",
+        )
+
 else:
     # GDB.
     INFERIOR_ARGS = '--args'
@@ -68,12 +98,12 @@ def execute_process(cmd, timeout=TIMEOUT):
         process = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             # This prevents sending of SIGSTTOU to the test when
             # running by `make'. Stdin is unused anyway.
             stdin=subprocess.DEVNULL
         )
-        timer = Timer(TIMEOUT, process.kill)
+        timer = Timer(timeout, process.kill)
         timer.start()
         stdout, _ = process.communicate()
         timer.cancel()
@@ -87,15 +117,30 @@ def execute_process(cmd, timeout=TIMEOUT):
         process = subprocess.run(
             cmd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             # This prevents sending of SIGSTTOU to the test when
             # running by `make'. Stdin is unused anyway.
             stdin=subprocess.DEVNULL,
             universal_newlines=True,
-            timeout=TIMEOUT
+            timeout=timeout,
         )
         return process.stdout
 
+
+# Decorator that wipes out lines from the function result.
+def filterout_result(rx_lines):
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            result = func(*args, **kwargs)
+            return re.sub(r'^({})\n'.format('|'.join(rx_lines)),
+                          '', result, flags=re.M)
+        return wrapper
+    return decorator
+
+
+if RX_LINES_TO_REMOVE:
+    execute_process = filterout_result(RX_LINES_TO_REMOVE)(execute_process)
 
 IS_DUALNUM = execute_process([
     LUAJIT_BINARY, '-e', "print(require('ffi').abi('dualnum'))"
@@ -114,17 +159,12 @@ RX_P = 'p64' if IS_GC64 else 'p32'
 RX_INT = r'integer' if IS_DUALNUM else r'number'
 RX_ISDUALNUM = r'True' if IS_DUALNUM else r'False'
 
-
-# Assume not cross-platform debugging.
-machine = os.uname().machine
 if machine == 'x86_64':
     RX_GPR = r'r\w\w'
     RX_FPR = r'xmm\d+'
 elif machine == 'arm64' or machine == 'aarch64':
     RX_GPR = r'x\d+'
     RX_FPR = r'd\d+'
-else:
-    raise Exception('Unknown architecture in testing')
 
 
 class TestCaseBase(unittest.TestCase):
@@ -1051,7 +1091,45 @@ class TestLJCTypeBase(TestCaseBase):
     pattern = r'\[\d+\] <int>'
 
 
-for test_cls in TestCaseBase.__subclasses__():
+class TestMissingArgBase(TestCaseBase):
+    location = 'lj_cf_print'
+    lua_script = 'print(1)'
+    pattern = r'Argument is required\n'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.extension_cmds = '{}\n'.format(cls.cmd_name)
+        super(TestMissingArgBase, cls).setUpClass()
+
+
+# Generate the bunch of tests to check the "missing arg" error
+# with various commands.
+for cmd_name in [
+    'lj-bc',
+    'lj-ctype',
+    'lj-func',
+    'lj-gco',
+    'lj-proto',
+    'lj-str',
+    'lj-tab',
+    'lj-tv',
+]:
+    test_class_name = 'TestMissingArg_' + cmd_name.replace('-', '_')
+    globals()[test_class_name] = \
+        type(test_class_name, (TestMissingArgBase,), dict(cmd_name=cmd_name))
+
+
+def get_leaf_subclasses(cls):
+    subclasses = cls.__subclasses__()
+    if not subclasses:
+        yield cls
+    else:
+        for sub in subclasses:
+            for leaf in get_leaf_subclasses(sub):
+                yield leaf
+
+
+for test_cls in get_leaf_subclasses(TestCaseBase):
     test_cls.test = lambda self: self.check()
 
 if __name__ == '__main__':
