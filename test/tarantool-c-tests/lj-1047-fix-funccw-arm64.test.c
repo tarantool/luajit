@@ -24,7 +24,8 @@ static int is_called = 0;
 static int push_minstack(lua_State *L)
 {
 	is_called = 1;
-	for (int i = 0; i < LUA_MINSTACK; i++)
+	int i;
+	for (i = 0; i < LUA_MINSTACK; i++)
 		lua_pushinteger(L, i);
 	return LUA_MINSTACK;
 }
