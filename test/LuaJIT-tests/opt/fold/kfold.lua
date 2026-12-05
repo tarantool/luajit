@@ -288,9 +288,11 @@ do --- int64 bit ops +ffi
   assert(y == 72057594037927936)
   for i=1,200 do
     local a = ffi.new("uint64_t", i)
-    y = tonumber(bit.band(bit.bor(a, 1), 0xffffffffffffffff))
+    -- 2^63 is exactly representable and fits in uint64_t, so this is
+    -- portable (0xffffffffffffffff as a double is 2^64 and overflows).
+    y = tonumber(bit.band(bit.bor(a, 1), 0x8000000000000000))
   end
-  assert(y == tonumber(bit.band(bit.bor(200, 1), 0xffffffffffffffff)))
+  assert(y == 0)
 end
 
 do --- int64 arithmetic +ffi
