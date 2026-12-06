@@ -29,6 +29,20 @@
 --
 -- simplify_conv_i64_num's final return NEXTFOLD is not executable in the
 -- x86-64 build (GCC elides it), so it cannot be covered.
+--
+-- The following load rules only have the JIT_F_OPT_FOLD == 0 branch
+-- uncovered.  It is unreachable from Lua: disabling FOLD prevents the fold
+-- engine from invoking these rules, so the check is purely defensive.
+--
+--   fload_tab_tnew_asize, fload_tab_tnew_hmask,
+--   fload_tab_tdup_asize, fload_tab_tdup_hmask,
+--   fload_str_len_kgc, fload_str_len_tostr,
+--   fload_cdata_typeid_kgc, fload_cdata_int64_kgc,
+--   fload_cdata_ptr_int64_cnew
+--
+-- The kfold_intovarith overflow FAILFOLD, kfold_fpcall1 non-NUM return and
+-- merge_eqne_snew_kgc non-STRREF SNEW branches are also not reachable from
+-- Lua: the recorder does not emit the required IR.
 
 local bit = require("bit")
 local ffi = require("ffi")
@@ -246,6 +260,15 @@ do --- float misc
   local y
   for i=1,200 do local a, b = i + 0.5, i + 1.5; y = math.atan2(a, b) end
   assert(math.abs(y - math.atan2(200.5, 201.5)) < 1e-9)
+end
+
+do --- fpcall2 atan2 const
+  local y
+  for i=1,200 do
+    local a = i + 0.5
+    y = math.atan2(1.5, a)
+  end
+  assert(math.abs(y - math.atan2(1.5, 200.5)) < 1e-9)
 end
 
 do --- loop phi dropleft
