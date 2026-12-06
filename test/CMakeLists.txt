@@ -103,9 +103,19 @@ include(LibRealPath)
 # CTEST_FLAGS is used by CMake targets in test suites.
 # XXX: CMake 3.17 introduces CMAKE_CTEST_ARGUMENTS that contains
 # CTest options and is used by `test` target.
+if(LUAJIT_ENABLE_COVERAGE)
+  # Test processes update the same .gcda files. Running them in parallel
+  # makes concurrent processes race on those files and lose coverage
+  # data, so serialize test execution when collecting coverage. This
+  # only serializes tests inside a single ctest run, so suite targets
+  # must not be run in parallel (e.g. with make -j) while collecting
+  # coverage -- use the combined test target instead.
+  set(LUAJIT_TEST_PARALLEL_LEVEL 1)
+else()
+  set(LUAJIT_TEST_PARALLEL_LEVEL ${CMAKE_BUILD_PARALLEL_LEVEL})
+endif()
 set(CTEST_FLAGS
   --output-on-failure
-  --schedule-random
   # Timeout in seconds. Most LuaJIT tests are fast. However,
   # some tests can hang or execute infinite loop.
   # See <tarantool-c-tests/gh-8594-sysprof-ffunc-crash.test.c>,
@@ -113,8 +123,14 @@ set(CTEST_FLAGS
   # Moreover, tests for instrumented LuaJIT require more time.
   # 30 minutes is a sane timeout.
   --timeout 1800
-  --parallel ${CMAKE_BUILD_PARALLEL_LEVEL}
+  --parallel ${LUAJIT_TEST_PARALLEL_LEVEL}
 )
+if(NOT LUAJIT_ENABLE_COVERAGE)
+  # A randomized order helps to catch order-dependent tests, but makes
+  # the coverage report non-reproducible, so keep it only for regular
+  # test runs.
+  list(APPEND CTEST_FLAGS --schedule-random)
+endif()
 if(CMAKE_VERBOSE_MAKEFILE)
   list(APPEND CTEST_FLAGS --verbose)
 endif()
