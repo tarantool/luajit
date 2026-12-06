@@ -524,6 +524,148 @@ do --- int64 comparisons +ffi
   assert(y == 200)
 end
 
+do --- nummuldiv extreme exponent
+  local y
+  for i=1,200 do y = (i + 0.5) / 0x1p1023 end
+  assert(y == 200.5 / 0x1p1023)
+end
+
+do --- reassoc dup right
+  local bit = require("bit")
+  local y
+  for i=1,200 do
+    local a = bit.band(i, 15)
+    local b = bit.band(i + 1, 15)
+    y = bit.band(bit.band(a, b), b)
+  end
+  assert(y == 8)
+end
+
+do --- reassoc bxor right
+  local bit = require("bit")
+  local y
+  for i=1,200 do
+    local a = bit.band(i, 15)
+    local b = bit.band(i + 1, 15)
+    y = bit.bxor(bit.bxor(a, b), b)
+  end
+  assert(y == 8)
+end
+
+do --- reassoc bxor order
+  local bit = require("bit")
+  local y
+  for i=1,200 do
+    local a = bit.band(i, 15)
+    local b = bit.band(i + 1, 15)
+    y = bit.bxor(bit.bxor(a, b), a)
+  end
+  assert(y == 9)
+end
+
+do --- reassoc bxor phi
+  local bit = require("bit")
+  local y
+  local a = 0
+  for i=1,200 do
+    local b = bit.bxor(a, 1)
+    a = b
+    y = bit.bxor(b, 2)
+  end
+  assert(y == 2)
+end
+
+do --- reassoc bxor no cancel
+  local bit = require("bit")
+  local y
+  for i=1,200 do
+    local a = bit.band(i, 15)
+    local b = bit.band(i + 1, 15)
+    local c = bit.band(i + 2, 15)
+    y = bit.bxor(bit.bxor(a, b), c)
+  end
+  assert(y == bit.bxor(bit.bxor(8, 9), 10))
+end
+
+do --- reassoc shift overflow 64 +ffi
+  local ffi = require("ffi")
+  local bit = require("bit")
+  local y
+  for i=1,200 do
+    local a = ffi.new("int64_t", i)
+    y = tonumber(bit.lshift(bit.lshift(a, 32), 32))
+  end
+  assert(y == 0)
+end
+
+do --- reassoc minmax variable
+  local bit = require("bit")
+  local y
+  for i=1,200 do
+    local x = bit.band(i, 15)
+    local z = bit.band(i + 1, 15)
+    y = math.min(math.min(x, z), 10)
+  end
+  assert(y == 8)
+end
+
+do --- andor k64 variable +ffi
+  local ffi = require("ffi")
+  local bit = require("bit")
+  local y
+  for i=1,200 do
+    local a = ffi.new("int64_t", i)
+    local b = ffi.new("int64_t", i + 1)
+    y = tonumber(bit.band(bit.bor(a, b), 0xffLL))
+  end
+  assert(y == 201)
+end
+
+do --- andor k64 bor +ffi
+  local ffi = require("ffi")
+  local bit = require("bit")
+  local y
+  for i=1,200 do
+    local a = ffi.new("int64_t", i)
+    y = tonumber(bit.bor(bit.band(a, 0xffff0000LL), 0x0000ffffLL))
+  end
+  assert(y == 65535)
+end
+
+do --- comm equal +ffi
+  local ffi = require("ffi")
+  local a = ffi.new("int64_t", 23)
+  local y = 0
+  for i=1,200 do if a == a then y = y + 1 end end
+  assert(y == 200)
+end
+
+do --- comm bxor 64 +ffi
+  local ffi = require("ffi")
+  local bit = require("bit")
+  local y
+  for i=1,200 do
+    local a = ffi.new("int64_t", i)
+    y = tonumber(bit.bxor(a, a))
+  end
+  assert(y == 0)
+end
+
+do --- fload str len tostr int
+  local y
+  for i=1,200 do local s = tostring(i); y = #s end
+  assert(y == 3)
+end
+
+do --- fwd sload vararg
+  local function f(...)
+    local y
+    for i=1,200 do y = select("#", ...) end
+    return y
+  end
+  assert(f(1, 2, 3) == 3)
+end
+
 do --- ffi conversions +ffi
   local y
   for i=1,200 do local a = i; y = tonumber(ffi.cast("int32_t", ffi.cast("int64_t", a))) end; assert(y == 200)
