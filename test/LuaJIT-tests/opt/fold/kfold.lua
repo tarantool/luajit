@@ -15,15 +15,20 @@
 --     lj_str_cmp for a constant/constant comparison.
 --   * kfold_intop IR_NEG: only the unified-rotate path on ARM/MIPS/PPC
 --     (LJ_TARGET_UNIFYROT) emits NEG with a KINT operand.
---   * simplify_conv_sext ADD KINT: integer arithmetic is narrowed to
---     ADDOV/SUBOV, so a plain IR_ADD with a KINT operand does not appear.
---   * simplify_intmul_k32 with a negative constant: ffi.fill() emits a
---     positive multiplier only.
+--   * simplify_intmul_k with k == 0 in single-number mode: Lua integer
+--     multiplication is not narrowed to MULOV there, so only the dual-number
+--     build reaches it (the a * 0 case in int vla +ffi).
+--   * simplify_intmul_k32 with a negative constant: ffi.fill() and VLA sizes
+--     provide positive multipliers only.
+--   * simplify_conv_sext RETRYFOLD on non-x64: the x64 build returns LEFTER.
 --   * lj_assertJ() default arms in kfold_intcomp/int64comp/int64comp0.
 --
 -- Note: ffi.fill() with a constant length below 8 uses the 32-bit MUL path
 -- on x86-64 as well, so kfold_intop(IR_MUL) and simplify_intmul_k32() are
 -- reachable there.
+--
+-- simplify_conv_i64_num's final return NEXTFOLD is not executable in the
+-- x86-64 build (GCC elides it), so it cannot be covered.
 
 local bit = require("bit")
 local ffi = require("ffi")
@@ -243,6 +248,36 @@ do --- float misc
   assert(math.abs(y - math.atan2(200.5, 201.5)) < 1e-9)
 end
 
+do --- loop phi dropleft
+  local t = {1.5}
+  local a = t[1]
+  local y
+  for i=1,200 do a = -a; y = math.abs(a) end
+  assert(math.abs(y - 1.5) < 1e-10)
+end
+
+do --- loop phi leftleft
+  local x = 0
+  local y
+  for i=1,200 do x = bit.bnot(x); y = bit.bnot(x) end
+  assert(y == -1)
+end
+
+do --- loop phi numadd negx
+  local b = 1.5
+  local y
+  for i=1,200 do b = -b; y = (-b) + 2.5 end
+  assert(math.abs(y - 1.0) < 1e-10)
+end
+
+do --- loop phi numadd xneg
+  local a = 2.5
+  local b = 1.5
+  local y
+  for i=1,200 do b = -b; y = a + (-b) end
+  assert(math.abs(y - 1.0) < 1e-10)
+end
+
 do --- integer comparisons +ffi
   local y = 0
   for i=1,200 do if bit.band(i, 0xffffffff) >= 0 then y = y + 1 end end; assert(y == 200)
@@ -383,6 +418,96 @@ do --- int64 arithmetic +ffi
   for i=1,200 do local a = ffi.new("int64_t", i); y = tonumber(a * 3LL) end; assert(y == 600)
 end
 
+do --- int64 sub cancel +ffi
+  local y
+  for i=1,200 do local a = ffi.new("int64_t", i*7%97); y = 0 - a end
+  assert(tonumber(y) == -42)
+  for i=1,200 do
+    local a = ffi.new("int64_t", i*7%97)
+    local b = ffi.new("int64_t", i*13%89)
+    y = a - (a - b)
+  end
+  assert(tonumber(y) == 19)
+end
+
+do --- int64 left cancel +ffi
+  local y
+  for i=1,200 do
+    local a = ffi.new("int64_t", i*7%97)
+    local b = ffi.new("int64_t", i*13%89)
+    y = (a - b) - a
+  end
+  assert(tonumber(y) == -19)
+end
+
+do --- int32 sext add +ffi
+  local y
+  for i=1,200 do
+    local a = ffi.new("int32_t", i)
+    local b = ffi.new("int32_t", i+1)
+    y = (a - b) - a
+  end
+  assert(tonumber(y) == -201)
+end
+
+do --- int64 addadd cancel +ffi
+  local y
+  -- (i + j1) - (i + j2)
+  for i=1,200 do
+    local j1 = ffi.new("int64_t", i*7%97)
+    local j2 = ffi.new("int64_t", i*13%89)
+    local k  = ffi.new("int64_t", i*17%83)
+    y = (k + j1) - (k + j2)
+  end
+  assert(tonumber(y) == 23)
+  -- (i + j1) - (j2 + i)
+  for i=1,200 do
+    local j1 = ffi.new("int64_t", i*7%97)
+    local k  = ffi.new("int64_t", i*17%83)
+    local j2 = ffi.new("int64_t", i*13%89)
+    y = (k + j1) - (j2 + k)
+  end
+  assert(tonumber(y) == 23)
+  -- (j1 + i) - (i + j2)
+  for i=1,200 do
+    local j2 = ffi.new("int64_t", i*13%89)
+    local k  = ffi.new("int64_t", i*17%83)
+    local j1 = ffi.new("int64_t", i*7%97)
+    y = (j1 + k) - (k + j2)
+  end
+  assert(tonumber(y) == 23)
+  -- (j1 + i) - (j2 + i)
+  for i=1,200 do
+    local k  = ffi.new("int64_t", i*17%83)
+    local j1 = ffi.new("int64_t", i*7%97)
+    local j2 = ffi.new("int64_t", i*13%89)
+    y = (j1 + k) - (j2 + k)
+  end
+  assert(tonumber(y) == 23)
+end
+
+do --- int vla +ffi
+  local y
+  for i=1,200 do
+    local n = bit.band(i, 255) + 1
+    local a = ffi.new("char[?]", n)
+    y = ffi.sizeof(a)
+  end
+  assert(y == 201)
+  for i=1,200 do
+    local n = bit.band(i, 255) + 1
+    local a = ffi.new("short[?]", n)
+    y = ffi.sizeof(a)
+  end
+  assert(y == 402)
+  -- k == 0 is reachable only in dual-number mode.
+  for i=1,200 do
+    local a = bit.band(i, 255)
+    y = a * 0
+  end
+  assert(y == 0)
+end
+
 do --- int64 comparisons +ffi
   local y = 0
   for i=1,100 do local a = ffi.new("int64_t", 23); local b = ffi.new("int64_t", 11); if a > b then y = y + 1 end end; assert(y == 100)
@@ -393,6 +518,10 @@ do --- int64 comparisons +ffi
     local b = ffi.new("uint64_t", 11)
     if a > b then y = y + 1 end
   end; assert(y == 100)
+  local a = ffi.new("int64_t", 23)
+  y = 0
+  for i=1,200 do if a <= a then y = y + 1 end end
+  assert(y == 200)
 end
 
 do --- ffi conversions +ffi
