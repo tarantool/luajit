@@ -9,9 +9,21 @@
 -- Rules that are not reachable from Lua on x86-64:
 --   * kfold_ldexp: recff_math_ldexp() converts the exponent to a number, so
 --     the LDEXP KNUM KINT shape never appears.
---   * simplify_intmul_k32: only reached on i386, where ffi.fill() emits
---     MUL INT KINT.
+--   * kfold_intcomp UGE and kfold_int64comp GE/UGE/UGT: FFI comparisons are
+--     canonicalized to LT/LE/ULT/ULE and IR_UGE is never emitted.
+--   * kfold_strcmp with two constant operands: the recorder does not emit
+--     lj_str_cmp for a constant/constant comparison.
+--   * kfold_intop IR_NEG: only the unified-rotate path on ARM/MIPS/PPC
+--     (LJ_TARGET_UNIFYROT) emits NEG with a KINT operand.
+--   * simplify_conv_sext ADD KINT: integer arithmetic is narrowed to
+--     ADDOV/SUBOV, so a plain IR_ADD with a KINT operand does not appear.
+--   * simplify_intmul_k32 with a negative constant: ffi.fill() emits a
+--     positive multiplier only.
 --   * lj_assertJ() default arms in kfold_intcomp/int64comp/int64comp0.
+--
+-- Note: ffi.fill() with a constant length below 8 uses the 32-bit MUL path
+-- on x86-64 as well, so kfold_intop(IR_MUL) and simplify_intmul_k32() are
+-- reachable there.
 
 local bit = require("bit")
 local ffi = require("ffi")
@@ -269,6 +281,10 @@ do --- integer comparisons +ffi
     if a < b then y = y + 1 end
   end
   assert(y == 200)
+  local t = ffi.new("uint64_t[1]", 23)
+  y = 0
+  for i=1,200 do if t[0] >= 0 then y = y + 1 end end
+  assert(y == 200)
 end
 
 do --- int64 bit ops +ffi
@@ -293,6 +309,22 @@ do --- int64 bit ops +ffi
     y = tonumber(bit.band(bit.bor(a, 1), 0x8000000000000000))
   end
   assert(y == 0)
+end
+
+do --- ffi fill +ffi
+  local b = ffi.new("uint8_t[8]")
+  -- A constant fill value folds MUL KINT KINT in crec_fill().
+  for i=1,200 do ffi.fill(b, 4, 0x12) end
+  assert(b[0] == 0x12 and b[3] == 0x12)
+  -- A variable fill value reaches simplify_intmul_k32().
+  for i=1,200 do ffi.fill(b, 4, i) end
+  assert(b[0] == 200 and b[3] == 200)
+end
+
+do --- int64 rotate +ffi
+  local y
+  for i=1,200 do local a = ffi.new("int64_t", i); y = tonumber(bit.rol(a, 1)) end
+  assert(y == tonumber(bit.rol(ffi.new("int64_t", 200), 1)))
 end
 
 do --- int64 arithmetic +ffi
@@ -345,6 +377,10 @@ do --- int64 arithmetic +ffi
     y = tonumber(a ^ b)
   end
   assert(y == 8)
+  for i=1,200 do local a = ffi.new("int64_t", i); y = tonumber(a * 0LL) end; assert(y == 0)
+  for i=1,200 do local a = ffi.new("int64_t", i); y = tonumber(a * 1LL) end; assert(y == 200)
+  for i=1,200 do local a = ffi.new("int64_t", i); y = tonumber(a * 2LL) end; assert(y == 400)
+  for i=1,200 do local a = ffi.new("int64_t", i); y = tonumber(a * 3LL) end; assert(y == 600)
 end
 
 do --- int64 comparisons +ffi
@@ -411,6 +447,16 @@ do --- ffi conversions +ffi
   local ref = 0
   for i=1,1000 do ref = ref + bit.band(i, 255) end
   assert(y1 == ref and y2 == ref and y3 == 500500)
+  for i=1,200 do local a = i / 1.0; y = ffi.cast("int64_t", a) end
+  assert(tonumber(y) == 200)
+  local t8 = ffi.new("uint8_t[1]", 200)
+  for i=1,200 do y = ffi.cast("int64_t", t8[0]) end
+  assert(tonumber(y) == 200)
+  local t16 = ffi.new("uint16_t[1]", 200)
+  for i=1,200 do y = ffi.cast("int64_t", t16[0]) end
+  assert(tonumber(y) == 200)
+  for i=1,200 do y = ffi.cast("int64_t", i) end
+  assert(tonumber(y) == 200)
 end
 
 do --- strings
@@ -437,6 +483,10 @@ do --- strings
   local ok = true
   for i=1,200 do ok = string.sub(s, 1, i % 5 + 1) ~= "hello" end
   assert(ok == (string.sub(s, 1, 200 % 5 + 1) ~= "hello"))
+  for i=1,200 do y = #string.format("%10s", "abc") end
+  assert(y == 10)
+  for i=1,200 do y = #string.format("%5c", 65) end
+  assert(y == 5)
 end
 
 do --- profiler +jit.profile
