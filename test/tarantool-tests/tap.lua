@@ -108,24 +108,29 @@ local function skiprest(test, reason)
   finalize(test)
 end
 
+-- An assignment of `nil` to a table field removes the
+-- field, so the value is lost in the diagnostics output.
+-- Use `nil_str` substitution to cover this.
+local nil_str = tostring(nil)
+
 local function like(test, got, pattern, message, extra)
   extra = extra or {}
-  extra.got = got
-  extra.expected = pattern
+  extra.got = got or nil_str
+  extra.expected = pattern or nil_str
   return ok(test, tostring(got):match(pattern) ~= nil, message, extra)
 end
 
 local function unlike(test, got, pattern, message, extra)
   extra = extra or {}
-  extra.got = got
-  extra.expected = pattern
+  extra.got = got or nil_str
+  extra.expected = pattern or nil_str
   return ok(test, tostring(got):match(pattern) == nil, message, extra)
 end
 
 local function is(test, got, expected, message, extra)
   extra = extra or {}
-  extra.got = got
-  extra.expected = expected
+  extra.got = got or nil_str
+  extra.expected = expected or nil_str
   local rc = (test.strict == false or type(got) == type(expected))
              and got == expected
   return ok(test, rc, message, extra)
@@ -133,8 +138,8 @@ end
 
 local function isnt(test, got, unexpected, message, extra)
   extra = extra or {}
-  extra.got = got
-  extra.unexpected = unexpected
+  extra.got = got or nil_str
+  extra.unexpected = unexpected or nil_str
   local rc = (test.strict == true and type(got) ~= type(unexpected))
              or got ~= unexpected
   return ok(test, rc, message, extra)
@@ -142,15 +147,15 @@ end
 
 local function is_deeply(test, got, expected, message, extra)
   extra = extra or {}
-  extra.got = got
-  extra.expected = expected
+  extra.got = got or nil_str
+  extra.expected = expected or nil_str
   extra.strict = test.strict
 
   local seen = {}
   local function cmpdeeply(got, expected, extra) --luacheck: ignore
     if type(expected) == "number" or type(got) == "number" then
-      extra.got = got
-      extra.expected = expected
+      extra.got = got or nil_str
+      extra.expected = expected or nil_str
       -- Handle NaN.
       if got ~= got and expected ~= expected then
         return true
@@ -168,8 +173,8 @@ local function is_deeply(test, got, expected, message, extra)
     end
 
     if type(got) ~= "table" or type(expected) ~= "table" then
-      extra.got = got
-      extra.expected = expected
+      extra.got = got or nil_str
+      extra.expected = expected or nil_str
       return got == expected
     end
 
@@ -316,7 +321,7 @@ local function check(test)
   if test.planned ~= test.total then
     if test.parent ~= nil then
       ok(test.parent, false, "bad plan", {
-        planned = test.planned,
+        planned = test.planned or nil_str,
         run = test.total,
       })
     else
